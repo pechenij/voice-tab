@@ -64,3 +64,27 @@ for (const c of cases) {
   if (s.f1 < 1) console.log(`     эталон: ${fmt(ref)}\n     найдено: ${fmt(r.notes)}  ${r.notes.map((n) => n.start.toFixed(2)).join(' ')}`);
 }
 console.log(`\nСредняя F1: ${(sumF1 / cases.length).toFixed(3)}`);
+
+// Гитарный синтез: строит ли нота точно и распознаётся ли обратно
+{
+  const { renderGuitar } = await import('../src/audio/guitar');
+  const { swiftF0Track } = await import('../src/pitch/swiftf0');
+  const { resample } = await import('../src/audio/dsp');
+  const { hzToMidi } = await import('../src/music');
+  let worst = 0;
+  for (const m of [40, 45, 52, 57, 64, 69, 76, 81, 86]) {
+    const x = renderGuitar([{ start: 0.1, end: 0.6, midi: m }], SR, 0.8);
+    const tr = await swiftF0Track(resample(x, SR, 16000));
+    const v: number[] = [];
+    for (let i = 0; i < tr.hz.length; i++) if (tr.conf[i] > 0.5 && tr.times[i] > 0.15 && tr.times[i] < 0.55) v.push(hzToMidi(tr.hz[i]) - m);
+    v.sort((a, b) => a - b);
+    const dev = v.length ? v[v.length >> 1] * 100 : NaN;
+    worst = Math.max(worst, Math.abs(dev));
+    console.log(`${Math.abs(dev) < 15 ? 'OK ' : '!! '} гитара ${noteName(m)}: отклонение ${dev.toFixed(1)} ц`);
+  }
+  const notes = [57, 60, 62, 64, 62, 60, 57].map((m, i) => ({ start: 0.3 + i * 0.3, end: 0.3 + i * 0.3 + 0.28, midi: m }));
+  const g = renderGuitar(notes, SR);
+  const r = await t.transcribe({ samples: g, sampleRate: SR });
+  const s = scoreNotes(notes, r.notes);
+  console.log(`${s.f1 === 1 ? 'OK ' : '!! '} гитарная фраза распознаётся обратно: F1=${s.f1.toFixed(2)} (${r.notes.map((n) => noteName(n.midi)).join(' ')})`);
+}

@@ -6,6 +6,7 @@ import type { Recording, TranscribeResult } from '../pitch/types';
 import { deleteTake, listTakes, requestPersistence, saveTake, type SavedTake } from '../storage';
 import { noteName, noteNameRu } from '../music';
 import { PitchChart } from './PitchChart';
+import { GUITAR_HIGH, GUITAR_LOW, guitarTrack } from '../audio/guitar';
 
 const MAX_SEC = 60;
 const swift = createSwiftF0();
@@ -39,6 +40,30 @@ export function App() {
   const timer = useRef<number>(0);
   const startedAt = useRef(0);
   const audioEl = useRef<HTMLAudioElement>(null);
+  const guitarEl = useRef<HTMLAudioElement>(null);
+  const guitarUrl = useRef('');
+  const [guitarMode, setGuitarMode] = useState<'solo' | 'mix' | null>(null);
+
+  function resetGuitar() {
+    const el = guitarEl.current;
+    if (el) { el.pause(); el.removeAttribute('src'); el.load(); }
+    if (guitarUrl.current) URL.revokeObjectURL(guitarUrl.current);
+    guitarUrl.current = '';
+    setGuitarMode(null);
+  }
+
+  /** Считаем звук гитары и сразу играем — без ожиданий, чтобы iPhone разрешил звук по нажатию. */
+  function playGuitar(mode: 'solo' | 'mix') {
+    const el = guitarEl.current;
+    if (!current?.result || !el) return;
+    const rec = guitarTrack(current.result.notes, current.rec, mode === 'mix');
+    if (guitarUrl.current) URL.revokeObjectURL(guitarUrl.current);
+    guitarUrl.current = URL.createObjectURL(encodeWav(rec));
+    audioEl.current?.pause();
+    el.src = guitarUrl.current;
+    el.play().catch(() => {});
+    setGuitarMode(mode);
+  }
 
   const refreshTakes = () => listTakes().then(setTakes).catch(() => {});
   useEffect(() => { refreshTakes(); requestPersistence(); }, []);
@@ -63,6 +88,7 @@ export function App() {
 
   function open(take: SavedTake, rec: Recording) {
     if (current) URL.revokeObjectURL(current.url);
+    resetGuitar();
     const c: Current = { take, rec, url: URL.createObjectURL(take.wav) };
     setCurrent(c);
     setPlayhead(0);
@@ -83,6 +109,7 @@ export function App() {
       return;
     }
     audioEl.current?.pause();
+    guitarEl.current?.pause();
     startedAt.current = performance.now();
     setElapsed(0);
     setPhase('recording');
@@ -132,7 +159,7 @@ export function App() {
   async function removeTake(t: SavedTake) {
     if (!confirm(`Удалить «${t.name}»? Это нельзя отменить.`)) return;
     await deleteTake(t.id);
-    if (current?.take.id === t.id) { URL.revokeObjectURL(current.url); setCurrent(null); }
+    if (current?.take.id === t.id) { URL.revokeObjectURL(current.url); resetGuitar(); setCurrent(null); }
     refreshTakes();
   }
 
@@ -190,6 +217,7 @@ export function App() {
               src={current.url}
               controls
               preload="auto"
+              onPlay={() => guitarEl.current?.pause()}
               onTimeUpdate={(e) => setPlayhead((e.target as HTMLAudioElement).currentTime)}
             />
             {status && <div class="status"><span class="spinner" /> {status}</div>}
@@ -205,6 +233,28 @@ export function App() {
                   SwiftF0 · нот: {notes.length} · {current.result.ms} мс
                   {current.result.tuningCents ? ` · строй голоса ${current.result.tuningCents > 0 ? '+' : ''}${current.result.tuningCents} ц` : ''}
                 </div>
+                {notes.length > 0 && (
+                  <div class="guitar">
+                    <div class="guitar-btns">
+                      <button class={'btn big' + (guitarMode === 'solo' ? ' sel' : '')} onClick={() => playGuitar('solo')}>
+                        🎸 Сыграть на гитаре
+                      </button>
+                      <button class={'btn big' + (guitarMode === 'mix' ? ' sel' : '')} onClick={() => playGuitar('mix')}>
+                        🎸 + голос
+                      </button>
+                    </div>
+                    <audio
+                      ref={guitarEl}
+                      controls
+                      style={{ display: guitarMode ? 'block' : 'none' }}
+                      onPlay={() => audioEl.current?.pause()}
+                      onTimeUpdate={(e) => setPlayhead((e.target as HTMLAudioElement).currentTime)}
+                    />
+                    {notes.some((n) => n.midi < GUITAR_LOW || n.midi > GUITAR_HIGH) && (
+                      <p class="small">Часть нот вне диапазона гитары — они сыграны на октаву выше или ниже.</p>
+                    )}
+                  </div>
+                )}
                 {notes.length === 0 ? (
                   <p>Ноты не найдены. Попробуйте петь громче и ближе к телефону.</p>
                 ) : (
