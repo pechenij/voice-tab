@@ -7,6 +7,8 @@ import { deleteTake, listTakes, requestPersistence, saveTake, type SavedTake } f
 import { noteName, noteNameRu } from '../music';
 import { PitchChart } from './PitchChart';
 import { GUITAR_HIGH, GUITAR_LOW, guitarTrack } from '../audio/guitar';
+import { Metronome } from '../audio/metronome';
+import { estimateTempo, positionLabel, quantize, refinePhase, tempoForBpm, valueLabel, type Grid, type Tempo } from '../pitch/rhythm';
 import { ALL_KEYS, cleanMelody, DEFAULT_MELODY, keyId, keyName, type Detail, type MelodySettings } from '../pitch/melody';
 
 const SETTINGS_KEY = 'voice-tab-melody';
@@ -18,6 +20,15 @@ function loadMelody(): MelodySettings {
     return { ...DEFAULT_MELODY };
   }
 }
+
+interface RecSettings { metronome: boolean; bpm: number; clickSound: boolean; grid: Grid }
+const REC_KEY = 'voice-tab-rec';
+const DEFAULT_REC: RecSettings = { metronome: true, bpm: 90, clickSound: true, grid: 'auto' };
+function loadRec(): RecSettings {
+  try { return { ...DEFAULT_REC, ...JSON.parse(localStorage.getItem(REC_KEY) ?? '{}') }; } catch { return { ...DEFAULT_REC }; }
+}
+const COUNT_IN = 4;
+const clampBpm = (b: number) => Math.max(40, Math.min(220, Math.round(b)));
 
 const MAX_SEC = 60;
 const swift = createSwiftF0();
@@ -55,6 +66,31 @@ export function App() {
   const guitarUrl = useRef('');
   const [guitarMode, setGuitarMode] = useState<'solo' | 'mix' | null>(null);
   const [melody, setMelodyState] = useState<MelodySettings>(loadMelody);
+  const [recSet, setRecSetState] = useState<RecSettings>(loadRec);
+  const [sheet, setSheet] = useState(false);
+  const [beat, setBeat] = useState<number | null>(null);
+  const metro = useRef<Metronome | null>(null);
+  const ctxFallbackStart = useRef(0);
+  const taps = useRef<number[]>([]);
+
+  function setRecSet(patch: Partial<RecSettings>) {
+    setRecSetState((old) => {
+      const m = { ...old, ...patch };
+      localStorage.setItem(REC_KEY, JSON.stringify(m));
+      return m;
+    });
+  }
+
+  function tapTempo() {
+    const now = performance.now();
+    const t = taps.current.filter((x) => now - x < 2500);
+    t.push(now);
+    taps.current = t.slice(-6);
+    if (taps.current.length >= 3) {
+      const iv = (taps.current[taps.current.length - 1] - taps.current[0]) / (taps.current.length - 1);
+      setRecSet({ bpm: clampBpm(60000 / iv) });
+    }
+  }
 
   function setMelody(patch: Partial<MelodySettings>) {
     resetGuitar();
@@ -69,6 +105,30 @@ export function App() {
   const clean = useMemo(() => cleanMelody(rawNotes, melody), [rawNotes, melody]);
   const notes = clean.notes;
 
+  // ритм: темп из метронома, заданный вручную или определённый по нотам
+  const takeTempo = current?.take.tempo;
+  const tempo = useMemo<Tempo | null>(() => {
+    if (!notes.length) return null;
+    if (takeTempo?.fromMetronome) return refinePhase(notes, takeTempo);
+    return takeTempo ?? estimateTempo(notes);
+  }, [notes, takeTempo]);
+  const rhythmNotes = useMemo(
+    () => (recSet.grid !== 'off' && tempo ? quantize(notes, tempo, recSet.grid) : null),
+    [notes, tempo, recSet.grid],
+  );
+  const shown = rhythmNotes ?? notes;
+
+  async function changeBpm(bpm: number) {
+    if (!current || !tempo) return;
+    resetGuitar();
+    const b = clampBpm(bpm);
+    const t: Tempo | null = takeTempo?.fromMetronome ? { ...takeTempo, bpm: b } : tempoForBpm(notes, b);
+    if (!t) return;
+    const take = { ...current.take, tempo: t };
+    setCurrent({ ...current, take });
+    await saveTake(take).catch(() => {});
+  }
+
   function resetGuitar() {
     const el = guitarEl.current;
     if (el) { el.pause(); el.removeAttribute('src'); el.load(); }
@@ -81,7 +141,8 @@ export function App() {
   function playGuitar(mode: 'solo' | 'mix') {
     const el = guitarEl.current;
     if (!current?.result || !el) return;
-    const rec = guitarTrack(notes, current.rec, mode === 'mix');
+    const clicks = rhythmNotes && tempo ? { bpm: tempo.bpm, beat0: tempo.beat0, countIn: current.take.countIn ?? 0 } : undefined;
+    const rec = guitarTrack(shown, current.rec, mode === 'mix', clicks);
     if (guitarUrl.current) URL.revokeObjectURL(guitarUrl.current);
     guitarUrl.current = URL.createObjectURL(encodeWav(rec));
     audioEl.current?.pause();
@@ -123,6 +184,7 @@ export function App() {
 
   async function startRec() {
     setError(null);
+    setSheet(false);
     setPhase('starting');
     const r = recorder.current;
     r.onLevel = (v) => setLevel(v);
@@ -136,21 +198,45 @@ export function App() {
     }
     audioEl.current?.pause();
     guitarEl.current?.pause();
+    const ctx = r.context!;
+    ctxFallbackStart.current = ctx.currentTime;
+    metro.current = null;
+    if (recSet.metronome) {
+      const m = new Metronome(ctx, recSet.bpm, recSet.clickSound);
+      m.start(ctx.currentTime + 0.4);
+      metro.current = m;
+    }
     startedAt.current = performance.now();
     setElapsed(0);
+    setBeat(null);
     setPhase('recording');
     timer.current = window.setInterval(() => {
       const s = (performance.now() - startedAt.current) / 1000;
       setElapsed(s);
+      const m = metro.current;
+      if (m) setBeat(m.beatAt(ctx.currentTime - r.outputLatency));
       if (s >= MAX_SEC) stopRec();
-    }, 100);
+    }, 40);
   }
 
   async function stopRec() {
     if (!recorder.current.recording) return;
     clearInterval(timer.current);
     setPhase('stopping');
-    const rec = await recorder.current.stop();
+    const r = recorder.current;
+    const m = metro.current;
+    m?.stop();
+    metro.current = null;
+    setBeat(null);
+    let tempoInfo: Tempo | undefined;
+    if (m) {
+      // момент первой доли после счёта, в секундах от начала записи:
+      // щелчок слышен с задержкой вывода, голос записывается с задержкой ввода (~10 мс)
+      const recStart = isNaN(r.startTime) ? ctxFallbackStart.current : r.startTime;
+      const beat0 = m.firstBeat + COUNT_IN * m.beatSec - recStart + r.outputLatency + 0.01;
+      tempoInfo = { bpm: m.bpm, beat0, fromMetronome: true };
+    }
+    const rec = await r.stop();
     setPhase('idle');
     setLevel(0);
     const durationSec = rec.samples.length / rec.sampleRate;
@@ -166,6 +252,8 @@ export function App() {
       durationSec,
       wav: encodeWav(rec),
       results: {},
+      tempo: tempoInfo,
+      countIn: tempoInfo ? COUNT_IN : 0,
     };
     await saveTake(take).catch(() => {});
     refreshTakes();
@@ -232,7 +320,8 @@ export function App() {
           <div class="card hint">
             <p><b>Как пользоваться</b></p>
             <ol>
-              <li>Нажмите красную кнопку внизу.</li>
+              <li>Слева внизу выберите темп. Метроном отсчитает 4 щелчка — потом начинайте петь.</li>
+              <li>Нажмите красную кнопку.</li>
               <li>Напойте соло на слоги «та» или «да» — так ноты разделяются чётче.</li>
               <li>Нажмите кнопку ещё раз — появятся запись и список нот.</li>
             </ol>
@@ -242,6 +331,18 @@ export function App() {
 
         {recording && (
           <div class="card rec-card">
+            {beat !== null && (
+              beat < COUNT_IN ? (
+                <div class="beat count">{beat < 0 ? 'Приготовьтесь' : <>Счёт: <b>{Math.floor(beat) + 1}</b></>}</div>
+              ) : (
+                <div class="beat">
+                  {[0, 1, 2, 3].map((i) => (
+                    <span class={'dot' + (Math.floor(beat) % 4 === i ? ' on' : '') + (i === 0 ? ' first' : '')} />
+                  ))}
+                  <span class="bar">такт {Math.floor((beat - COUNT_IN) / 4) + 1}</span>
+                </div>
+              )
+            )}
             <div class="rec-time">{fmtTime(elapsed)}</div>
             <div class="meter"><div style={{ width: levelPct + '%' }} /></div>
             <p class="small">Пойте. Максимум {MAX_SEC} секунд.</p>
@@ -267,12 +368,13 @@ export function App() {
               <>
                 <PitchChart
                   track={current.result.track}
-                  notes={notes}
+                  notes={shown}
                   tuningCents={current.result.tuningCents}
                   playhead={playhead}
+                  beats={rhythmNotes && tempo ? tempo : undefined}
                 />
                 <div class="meta">
-                  SwiftF0 · нот: {notes.length}{notes.length !== rawNotes.length ? ` (распознано ${rawNotes.length})` : ''} · {current.result.ms} мс
+                  SwiftF0 · нот: {shown.length}{shown.length !== rawNotes.length ? ` (распознано ${rawNotes.length})` : ''} · {current.result.ms} мс
                   {current.result.tuningCents ? ` · строй голоса ${current.result.tuningCents > 0 ? '+' : ''}${current.result.tuningCents} ц` : ''}
                 </div>
                 {rawNotes.length > 0 && (
@@ -304,9 +406,31 @@ export function App() {
                         onChange={(e) => setMelody({ snapToScale: (e.target as HTMLInputElement).checked })}
                       />
                     </label>
+                    <div class="row col">
+                      <span>Ритм</span>
+                      <div class="seg" role="group" aria-label="Ритм">
+                        {([['off', 'Как спето'], ['8', '1/8'], ['16', '1/16'], ['auto', 'Авто']] as [Grid, string][]).map(([v, label]) => (
+                          <button class={recSet.grid === v ? 'on' : ''} onClick={() => { resetGuitar(); setRecSet({ grid: v }); }}>{label}</button>
+                        ))}
+                      </div>
+                    </div>
+                    {recSet.grid !== 'off' && tempo && (
+                      <div class="row">
+                        <span>
+                          Темп ♩={tempo.bpm}
+                          <span class="small"> {tempo.fromMetronome ? '(метроном)' : takeTempo ? '(вручную)' : '(определён)'}</span>
+                        </span>
+                        <span class="tempo-btns">
+                          <button class="btn mini" onClick={() => changeBpm(tempo.bpm / 2)}>÷2</button>
+                          <button class="btn mini" onClick={() => changeBpm(tempo.bpm - 2)}>−</button>
+                          <button class="btn mini" onClick={() => changeBpm(tempo.bpm + 2)}>+</button>
+                          <button class="btn mini" onClick={() => changeBpm(tempo.bpm * 2)}>×2</button>
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
-                {notes.length > 0 && (
+                {shown.length > 0 && (
                   <div class="guitar">
                     <div class="guitar-btns">
                       <button class={'btn big' + (guitarMode === 'solo' ? ' sel' : '')} onClick={() => playGuitar('solo')}>
@@ -323,26 +447,35 @@ export function App() {
                       onPlay={() => audioEl.current?.pause()}
                       onTimeUpdate={(e) => setPlayhead((e.target as HTMLAudioElement).currentTime)}
                     />
-                    {notes.some((n) => n.midi < GUITAR_LOW || n.midi > GUITAR_HIGH) && (
+                    {shown.some((n) => n.midi < GUITAR_LOW || n.midi > GUITAR_HIGH) && (
                       <p class="small">Часть нот вне диапазона гитары — они сыграны на октаву выше или ниже.</p>
                     )}
                   </div>
                 )}
-                {notes.length === 0 ? (
+                {shown.length === 0 ? (
                   <p>Ноты не найдены. Попробуйте петь громче и ближе к телефону.</p>
                 ) : (
                   <table class="notes">
-                    <thead><tr><th>#</th><th>Нота</th><th>Начало</th><th>Длит.</th><th>Откл.</th></tr></thead>
+                    <thead><tr><th>#</th><th>Нота</th><th>{rhythmNotes ? 'Доля' : 'Начало'}</th><th>Длит.</th><th>Откл.</th></tr></thead>
                     <tbody>
-                      {notes.map((n, i) => (
+                      {shown.map((n, i) => (
                         <tr key={i} class={playhead >= n.start && playhead < n.end ? 'now' : ''}>
                           <td>{i + 1}</td>
                           <td>
                             <b>{noteName(n.midi)}</b> <span class="ru">{noteNameRu(n.midi)}</span>
                             {n.sungMidi !== undefined && <span class="fixed"> пел {noteName(n.sungMidi)}</span>}
                           </td>
-                          <td>{n.start.toFixed(2)} с</td>
-                          <td>{Math.round((n.end - n.start) * 1000)} мс</td>
+                          {rhythmNotes ? (
+                            <>
+                              <td>{positionLabel(rhythmNotes[i].tick)}</td>
+                              <td>{valueLabel(rhythmNotes[i].ticks)}</td>
+                            </>
+                          ) : (
+                            <>
+                              <td>{n.start.toFixed(2)} с</td>
+                              <td>{Math.round((n.end - n.start) * 1000)} мс</td>
+                            </>
+                          )}
                           <td>{n.cents !== undefined ? `${n.cents > 0 ? '+' : ''}${n.cents} ц` : ''}</td>
                         </tr>
                       ))}
@@ -373,6 +506,35 @@ export function App() {
       </main>
 
       <footer>
+        {sheet && !recording && (
+          <div class="sheet">
+            <label class="row">
+              <span>Метроном</span>
+              <input type="checkbox" class="switch" checked={recSet.metronome} onChange={(e) => setRecSet({ metronome: (e.target as HTMLInputElement).checked })} />
+            </label>
+            <div class="tempo-big">
+              <button class="btn" onClick={() => setRecSet({ bpm: clampBpm(recSet.bpm - 5) })}>−5</button>
+              <button class="btn" onClick={() => setRecSet({ bpm: clampBpm(recSet.bpm - 1) })}>−1</button>
+              <div class="bpm"><b>{recSet.bpm}</b><span class="small">уд/мин</span></div>
+              <button class="btn" onClick={() => setRecSet({ bpm: clampBpm(recSet.bpm + 1) })}>+1</button>
+              <button class="btn" onClick={() => setRecSet({ bpm: clampBpm(recSet.bpm + 5) })}>+5</button>
+            </div>
+            <button class="btn tap" onClick={tapTempo}>Отстучать темп (нажимайте в такт)</button>
+            <label class="row">
+              <span>Щелчки слышно</span>
+              <input type="checkbox" class="switch" checked={recSet.clickSound} onChange={(e) => setRecSet({ clickSound: (e.target as HTMLInputElement).checked })} />
+            </label>
+            <p class="small">
+              Перед пением — счёт на 4 щелчка. Лучше петь в наушниках: без них щелчки попадут в запись.
+              Если выключить звук щелчков, доли будут только мигать на экране.
+            </p>
+            <button class="btn done" onClick={() => setSheet(false)}>Готово</button>
+          </div>
+        )}
+        <div class="footer-row">
+          <button class="chip" onClick={() => setSheet(!sheet)} disabled={recording || busy}>
+            {recSet.metronome ? <>♩ {recSet.bpm}</> : 'Без метронома'}
+          </button>
         <button
           class={'rec-btn' + (recording ? ' on' : '')}
           disabled={busy}
@@ -381,6 +543,10 @@ export function App() {
         >
           <span class="rec-icon" />
         </button>
+          <button class={'chip' + (recSet.metronome ? ' on' : '')} onClick={() => setRecSet({ metronome: !recSet.metronome })} disabled={recording || busy}>
+            Метроном<br />{recSet.metronome ? 'вкл' : 'выкл'}
+          </button>
+        </div>
         <div class="rec-label">{busy ? '…' : recording ? 'Стоп' : 'Запись'}</div>
       </footer>
     </div>

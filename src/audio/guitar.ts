@@ -84,10 +84,34 @@ export function renderGuitar(notes: Note[], sr: number, totalSec?: number): Floa
   return out;
 }
 
-/** Гитара отдельно или вместе с голосом. Пик приводится к 0.9. */
-export function guitarTrack(notes: Note[], voice: Recording, withVoice: boolean): Recording {
+/** Тихие щелчки на долях (акцент на первой доле такта). */
+function addClicks(out: Float32Array, sr: number, bpm: number, beat0: number, fromBeat: number) {
+  const len = Math.round(0.02 * sr);
+  const b = 60 / bpm;
+  let seed = 5;
+  for (let k = fromBeat; ; k++) {
+    const t = beat0 + k * b;
+    if (t < 0) continue;
+    const s0 = Math.round(t * sr);
+    if (s0 >= out.length) break;
+    const amp = ((k % 4) + 4) % 4 === 0 ? 0.22 : 0.12;
+    let lp = 0;
+    for (let i = 0; i < len && s0 + i < out.length; i++) {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      const n = seed / 1073741824 - 1;
+      lp += 0.5 * (n - lp);
+      out[s0 + i] += (n - lp) * amp * Math.exp(-i / (len / 5));
+    }
+  }
+}
+
+export interface ClickTrack { bpm: number; beat0: number; countIn: number }
+
+/** Гитара отдельно или вместе с голосом, по желанию с метрономом. Пик приводится к 0.9. */
+export function guitarTrack(notes: Note[], voice: Recording, withVoice: boolean, clicks?: ClickTrack): Recording {
   const sr = voice.sampleRate;
   const g = renderGuitar(notes, sr, voice.samples.length / sr);
+  if (clicks) addClicks(g, sr, clicks.bpm, clicks.beat0, -clicks.countIn);
   if (withVoice) {
     let vp = 1e-9;
     for (let i = 0; i < voice.samples.length; i++) vp = Math.max(vp, Math.abs(voice.samples[i]));

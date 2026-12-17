@@ -101,6 +101,10 @@ console.log(`\nСредняя F1: ${(sumF1 / cases.length).toFixed(3)}`);
   const g = mk([67, 71, 74, 72, 71, 69, 67]);
   check(detectKey(g).tonic === 7 && detectKey(g).mode === 'major', `тональность соль-мажорной фразы: ${keyName(detectKey(g))}`);
 
+  const penta = mk([64, 67, 69, 67, 69, 67, 64, 62, 64, 57]); // ля-минорная пентатоника без C
+  const kp = detectKey(penta);
+  check(scalePcs(kp).has(7) && kp.tonic === 9, `тональность пентатоники без ноты C: ${keyName(kp)}`);
+
   const wrong = mk([57, 60, 62, 64, 66, 64, 62, 60, 57]);
   wrong[4].cents = -30; // спел F# заниженно — имел в виду F
   const c1 = cleanMelody(wrong, { detail: 'medium', snapToScale: true, key: { tonic: 9, mode: 'minor' } });
@@ -126,4 +130,38 @@ console.log(`\nСредняя F1: ${(sumF1 / cases.length).toFixed(3)}`);
   const r = await t.transcribe({ samples: x, sampleRate: SR });
   const c = cleanMelody(r.notes, { detail: 'medium', snapToScale: true, key: 'auto' });
   check(c.notes.map((n) => noteName(n.midi)).join(' ') === 'E4 G4 E4', `пение с «проездом» через F4: сырые ${r.notes.map((n) => noteName(n.midi)).join(' ')} → чистые ${c.notes.map((n) => noteName(n.midi)).join(' ')} (эталон без проходной: E4 G4 E4; всего спето ${ref.length})`);
+}
+
+// Ритм: притяжка к сетке и оценка темпа
+{
+  const { quantize, estimateTempo, refinePhase, positionLabel, valueLabel } = await import('../src/pitch/rhythm');
+  const check = (ok: boolean, text: string) => console.log(`${ok ? 'OK ' : '!! '} ${text}`);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) - 0.5;
+  // ритм в тиках (12 на долю): [начало, длительность]
+  const make = (bpm: number, pattern: [number, number][], beat0: number, jitter: number) => {
+    const b = 60 / bpm;
+    return pattern.map(([tk, d], i) => {
+      const s = beat0 + (tk / 12) * b + rnd() * 2 * jitter;
+      return { start: s, end: s + (d / 12) * b * 0.85, midi: 60 + i, legato: false };
+    });
+  };
+  const straight: [number, number][] = [[0, 6], [6, 6], [12, 12], [24, 3], [27, 3], [30, 6], [36, 12], [48, 18], [66, 6], [72, 24]];
+  const trip: [number, number][] = [[0, 12], [12, 4], [16, 4], [20, 4], [24, 6], [30, 6], [36, 12]];
+  for (const bpm of [80, 100, 130]) {
+    const ns = make(bpm, straight, 1.0, 0.02);
+    const q = quantize(ns, refinePhase(ns, { bpm, beat0: 1.0 + 0.03, fromMetronome: true }), 'auto');
+    const ok = q.length === straight.length && q.every((n, i) => n.tick === straight[i][0] && n.ticks === straight[i][1]);
+    check(ok, `${bpm} уд/мин, разброс ±20 мс, метроном со сдвигом 30 мс: ${q.map((n) => positionLabel(n.tick) + ' ' + valueLabel(n.ticks)).join(', ')}`);
+  }
+  {
+    const ns = make(90, trip, 0.5, 0.015);
+    const q = quantize(ns, { bpm: 90, beat0: 0.5, fromMetronome: true }, 'auto');
+    check(q.every((n, i) => n.tick === trip[i][0] && n.ticks === trip[i][1]), `триоли в «Авто»: ${q.map((n) => positionLabel(n.tick) + ' ' + valueLabel(n.ticks)).join(', ')}`);
+  }
+  for (const bpm of [75, 96, 120, 140]) {
+    const ns = make(bpm, straight, 0.7, 0.015);
+    const t = estimateTempo(ns);
+    check(!!t && Math.abs(t.bpm - bpm) <= 2, `темп без метронома: спето ${bpm}, найдено ${t?.bpm}`);
+  }
 }

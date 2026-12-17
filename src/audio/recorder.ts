@@ -12,6 +12,8 @@ export class Recorder {
   private stream: MediaStream | null = null;
   private nodes: AudioNode[] = [];
   private chunks: Float32Array[] = [];
+  /** Время AudioContext, когда записан первый отсчёт. */
+  startTime = NaN;
   onLevel?: (rms: number) => void;
 
   /** Вызывать прямо из обработчика нажатия. */
@@ -37,6 +39,7 @@ export class Recorder {
     }
     await resumed;
     this.chunks = [];
+    this.startTime = NaN;
     const src = ctx.createMediaStreamSource(this.stream);
     const push = (data: Float32Array) => {
       this.chunks.push(data);
@@ -50,12 +53,18 @@ export class Recorder {
     try {
       await ctx.audioWorklet.addModule(new URL('capture-worklet.js', document.baseURI).href);
       const w = new AudioWorkletNode(ctx, 'capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
-      w.port.onmessage = (e) => push(e.data as Float32Array);
+      w.port.onmessage = (e) => {
+        if (e.data instanceof Float32Array) push(e.data);
+        else if (typeof e.data?.start === 'number') this.startTime = e.data.start;
+      };
       node = w;
     } catch {
       // запасной путь для старых версий Safari
       const sp = ctx.createScriptProcessor(4096, 1, 1);
-      sp.onaudioprocess = (e) => push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      sp.onaudioprocess = (e) => {
+        if (isNaN(this.startTime)) this.startTime = ctx.currentTime - e.inputBuffer.duration;
+        push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      };
       node = sp;
     }
     // выход узла молчит, но подключение нужно, чтобы обработка шла
@@ -68,6 +77,12 @@ export class Recorder {
   }
 
   get recording() { return this.ctx !== null; }
+  get context() { return this.ctx; }
+  /** Задержка вывода звука: щелчок слышен на столько позже, чем запланирован. */
+  get outputLatency() {
+    const c = this.ctx as (AudioContext & { outputLatency?: number }) | null;
+    return (c?.outputLatency || 0) + (c?.baseLatency || 0);
+  }
 
   /** Останавливает запись и полностью отпускает микрофон. */
   async stop(): Promise<Recording> {

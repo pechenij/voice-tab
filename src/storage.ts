@@ -1,5 +1,6 @@
 // Хранилище записей на самом телефоне (IndexedDB). Ничего не уходит в интернет.
 import type { ModuleId, Note } from './pitch/types';
+import type { Tempo } from './pitch/rhythm';
 
 export interface SavedTake {
   id: string;
@@ -11,6 +12,10 @@ export interface SavedTake {
   results: Partial<Record<ModuleId, Note[]>>;
   /** Исправленные вручную ноты (появятся на этапе 4). */
   corrected?: Note[];
+  /** Темп: из метронома при записи или заданный вручную. */
+  tempo?: Tempo;
+  /** Сколько долей счёта было перед пением. */
+  countIn?: number;
 }
 
 const DB = 'voice-tab';

@@ -90,8 +90,13 @@ export function detectKey(notes: Note[]): Key {
   let best: Key = { tonic: 9, mode: 'minor' }, bestScore = -Infinity;
   for (const k of ALL_KEYS) {
     const prof = PROFILE[k.mode].map((_, i) => PROFILE[k.mode][(i - k.tonic + 12) % 12]);
+    // какая доля спетого (по длительности) попадает в гамму: тональность,
+    // в которую не влезают спетые ноты, — плохая (важно для пентатоники и блюза)
+    const pcs = scalePcs(k);
+    let inside = 0, total = 0;
+    for (let i = 0; i < 12; i++) { total += h[i]; if (pcs.has(i)) inside += h[i]; }
     // соло чаще всего заканчивается на тонике
-    const score = corr(h, prof) + (last === k.tonic ? 0.08 : 0);
+    const score = corr(h, prof) + 1.5 * (total ? inside / total : 0) + (last === k.tonic ? 0.08 : 0);
     if (score > bestScore) { bestScore = score; best = k; }
   }
   return best;

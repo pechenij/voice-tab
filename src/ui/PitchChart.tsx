@@ -1,6 +1,7 @@
 // График: кривая высоты голоса и найденные ноты поверх неё.
 import { useEffect, useRef } from 'preact/hooks';
 import type { Note, PitchTrack } from '../pitch/types';
+import type { Tempo } from '../pitch/rhythm';
 import { hzToMidi, noteName } from '../music';
 
 interface Props {
@@ -9,9 +10,10 @@ interface Props {
   tuningCents?: number;
   confThreshold?: number;
   playhead?: number; // секунды
+  beats?: Tempo;     // сетка долей и тактов
 }
 
-export function PitchChart({ track, notes, tuningCents = 0, confThreshold = 0.5, playhead }: Props) {
+export function PitchChart({ track, notes, tuningCents = 0, confThreshold = 0.5, playhead, beats }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -56,6 +58,17 @@ export function PitchChart({ track, notes, tuningCents = 0, confThreshold = 0.5,
         g.beginPath(); g.moveTo(L, y(m)); g.lineTo(R, y(m)); g.stroke();
       }
     }
+    // доли и такты
+    if (beats) {
+      const b = 60 / beats.bpm;
+      const k0 = Math.ceil(-beats.beat0 / b);
+      for (let k = k0; beats.beat0 + k * b <= dur; k++) {
+        const bar = ((k % 4) + 4) % 4 === 0;
+        g.strokeStyle = bar ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.09)';
+        const xx = x(beats.beat0 + k * b);
+        g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, H); g.stroke();
+      }
+    }
     // ноты
     for (const n of notes) {
       g.fillStyle = 'rgba(251,191,36,0.35)';
@@ -79,7 +92,7 @@ export function PitchChart({ track, notes, tuningCents = 0, confThreshold = 0.5,
       g.strokeStyle = '#f87171';
       g.beginPath(); g.moveTo(x(playhead), 0); g.lineTo(x(playhead), H); g.stroke();
     }
-  }, [track, notes, tuningCents, confThreshold, playhead]);
+  }, [track, notes, tuningCents, confThreshold, playhead, beats]);
 
   return <canvas ref={ref} class="chart" />;
 }

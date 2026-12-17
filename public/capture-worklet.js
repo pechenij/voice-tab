@@ -8,6 +8,11 @@ class CaptureProcessor extends AudioWorkletProcessor {
   process(inputs, outputs) {
     const ch = inputs[0] && inputs[0][0];
     if (ch) {
+      if (!this.started) {
+        // время первого записанного отсчёта — чтобы совместить запись с метрономом
+        this.started = true;
+        this.port.postMessage({ start: currentTime });
+      }
       for (let i = 0; i < ch.length; i++) {
         this.buf[this.pos++] = ch[i];
         if (this.pos === this.buf.length) {
