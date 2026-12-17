@@ -165,3 +165,40 @@ console.log(`\nСредняя F1: ${(sumF1 / cases.length).toFixed(3)}`);
     check(!!t && Math.abs(t.bpm - bpm) <= 2, `темп без метронома: спето ${bpm}, найдено ${t?.bpm}`);
   }
 }
+
+// Модули pitchy и basic-pitch на тех же синтетических примерах
+{
+  const { createPitchy } = await import('../src/pitch/pitchy');
+  const { createBasicPitch, toMonophonic } = await import('../src/pitch/basicpitch');
+  const tf = await import('@tensorflow/tfjs');
+  const json = JSON.parse(readFileSync('public/models/basic-pitch/model.json', 'utf8'));
+  const weights = readFileSync('public/models/basic-pitch/group1-shard1of1.bin');
+  const handler = {
+    load: async () => ({
+      modelTopology: json.modelTopology, format: json.format, generatedBy: json.generatedBy, convertedBy: json.convertedBy,
+      weightSpecs: json.weightsManifest[0].weights,
+      weightData: weights.buffer.slice(weights.byteOffset, weights.byteOffset + weights.byteLength),
+      signature: json.signature, userDefinedMetadata: json.userDefinedMetadata,
+    }),
+  };
+  const check = (ok: boolean, text: string) => console.log(`${ok ? 'OK ' : '!! '} ${text}`);
+  const mono = toMonophonic([
+    { start: 0, end: 1, midi: 60, amp: 0.8 },
+    { start: 0.1, end: 0.9, midi: 72, amp: 0.5 }, // обертон на октаву выше, тише
+    { start: 1, end: 1.5, midi: 62, amp: 0.7 },
+  ]);
+  check(mono.map((n) => noteName(n.midi)).join(' ') === 'C4 D4', `одноголосие из многоголосия: ${mono.map((n) => noteName(n.midi)).join(' ')}`);
+
+  const modules = [createPitchy(), createBasicPitch({ modelUrl: () => tf.loadGraphModel(handler as any) })];
+  for (const mod of modules) {
+    let sum = 0, ms = 0;
+    for (const c of cases) {
+      const { x, ref } = synth(c.notes, c.detune ?? 0);
+      const r = await mod.transcribe({ samples: x, sampleRate: SR });
+      const s = scoreNotes(ref, r.notes);
+      sum += s.f1; ms += r.ms;
+      if (s.f1 < 1) console.log(`     ${mod.name} · ${c.name}: F1=${s.f1.toFixed(2)} эталон ${ref.map((n) => noteName(n.midi)).join(' ')} / найдено ${r.notes.map((n) => noteName(n.midi)).join(' ')}`);
+    }
+    console.log(`${sum / cases.length > 0.85 ? 'OK ' : '!! '} ${mod.name}: средняя F1 на синтетике ${(sum / cases.length).toFixed(3)}, в среднем ${Math.round(ms / cases.length)} мс на пример`);
+  }
+}

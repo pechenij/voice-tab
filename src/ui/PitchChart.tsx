@@ -11,9 +11,11 @@ interface Props {
   confThreshold?: number;
   playhead?: number; // секунды
   beats?: Tempo;     // сетка долей и тактов
+  duration?: number; // общая шкала времени (для сравнения модулей)
+  small?: boolean;
 }
 
-export function PitchChart({ track, notes, tuningCents = 0, confThreshold = 0.5, playhead, beats }: Props) {
+export function PitchChart({ track, notes, tuningCents = 0, confThreshold = 0.5, playhead, beats, duration, small }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -38,7 +40,7 @@ export function PitchChart({ track, notes, tuningCents = 0, confThreshold = 0.5,
     let hi = Math.max(...ms, ...(ms.length ? [] : pts.map((p) => p.m)));
     if (!isFinite(lo)) { lo = 55; hi = 67; }
     lo = Math.floor(lo) - 3; hi = Math.ceil(hi) + 3;
-    const dur = Math.max(track ? track.times[track.times.length - 1] ?? 1 : 1, ...notes.map((n) => n.end), 0.5);
+    const dur = duration ?? Math.max(track ? track.times[track.times.length - 1] ?? 1 : 1, ...notes.map((n) => n.end), 0.5);
     const L = 34, R = W - 6;
     const x = (t: number) => L + (t / dur) * (R - L);
     const y = (m: number) => H - 6 - ((m - lo) / (hi - lo)) * (H - 12);
@@ -92,7 +94,7 @@ export function PitchChart({ track, notes, tuningCents = 0, confThreshold = 0.5,
       g.strokeStyle = '#f87171';
       g.beginPath(); g.moveTo(x(playhead), 0); g.lineTo(x(playhead), H); g.stroke();
     }
-  }, [track, notes, tuningCents, confThreshold, playhead, beats]);
+  }, [track, notes, tuningCents, confThreshold, playhead, beats, duration]);
 
-  return <canvas ref={ref} class="chart" />;
+  return <canvas ref={ref} class={small ? "chart small" : "chart"} />;
 }

@@ -2,14 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { MicError, Recorder } from '../audio/recorder';
 import { decodeWav, encodeWav } from '../audio/wav';
 import { createSwiftF0 } from '../pitch/swiftf0';
-import type { Recording, TranscribeResult } from '../pitch/types';
-import { deleteTake, listTakes, requestPersistence, saveTake, type SavedTake } from '../storage';
+import { createPitchy } from '../pitch/pitchy';
+import { createBasicPitch } from '../pitch/basicpitch';
+import { processNotes, type Processed } from '../pitch/pipeline';
+import type { ModuleId, Recording, Transcriber, TranscribeResult } from '../pitch/types';
+import { deleteTake, getTake, listTakes, requestPersistence, saveTake, type SavedTake } from '../storage';
 import { noteName, noteNameRu } from '../music';
 import { PitchChart } from './PitchChart';
 import { GUITAR_HIGH, GUITAR_LOW, guitarTrack } from '../audio/guitar';
 import { Metronome } from '../audio/metronome';
-import { estimateTempo, positionLabel, quantize, refinePhase, tempoForBpm, valueLabel, type Grid, type Tempo } from '../pitch/rhythm';
-import { ALL_KEYS, cleanMelody, DEFAULT_MELODY, keyId, keyName, type Detail, type MelodySettings } from '../pitch/melody';
+import { positionLabel, tempoForBpm, valueLabel, type Grid, type Tempo } from '../pitch/rhythm';
+import { ALL_KEYS, DEFAULT_MELODY, keyId, keyName, type Detail, type MelodySettings } from '../pitch/melody';
 
 const SETTINGS_KEY = 'voice-tab-melody';
 function loadMelody(): MelodySettings {
@@ -31,13 +34,21 @@ const COUNT_IN = 4;
 const clampBpm = (b: number) => Math.max(40, Math.min(220, Math.round(b)));
 
 const MAX_SEC = 60;
-const swift = createSwiftF0();
+const MODULES: Record<ModuleId, Transcriber> = {
+  swiftf0: createSwiftF0(),
+  pitchy: createPitchy(),
+  basicpitch: createBasicPitch(),
+};
+/** Порядок на экране и при распознавании: быстрые — первыми. */
+const ORDER: ModuleId[] = ['swiftf0', 'pitchy', 'basicpitch'];
+const MODULE_KEY = 'voice-tab-module';
 
 interface Current {
   take: SavedTake;
   rec: Recording;
   url: string;
-  result?: TranscribeResult;
+  results: Partial<Record<ModuleId, TranscribeResult>>;
+  errors: Partial<Record<ModuleId, string>>;
 }
 
 function fmtTime(s: number) {
@@ -64,7 +75,7 @@ export function App() {
   const audioEl = useRef<HTMLAudioElement>(null);
   const guitarEl = useRef<HTMLAudioElement>(null);
   const guitarUrl = useRef('');
-  const [guitarMode, setGuitarMode] = useState<'solo' | 'mix' | null>(null);
+  const [guitarMode, setGuitarMode] = useState<string | null>(null);
   const [melody, setMelodyState] = useState<MelodySettings>(loadMelody);
   const [recSet, setRecSetState] = useState<RecSettings>(loadRec);
   const [sheet, setSheet] = useState(false);
@@ -101,22 +112,28 @@ export function App() {
     });
   }
 
-  const rawNotes = current?.result?.notes ?? [];
-  const clean = useMemo(() => cleanMelody(rawNotes, melody), [rawNotes, melody]);
-  const notes = clean.notes;
-
-  // ритм: темп из метронома, заданный вручную или определённый по нотам
+  const [moduleId, setModuleIdState] = useState<ModuleId>(() => (localStorage.getItem(MODULE_KEY) as ModuleId) || 'swiftf0');
+  function setModuleId(id: ModuleId) {
+    resetGuitar();
+    setModuleIdState(id);
+    localStorage.setItem(MODULE_KEY, id);
+  }
+  const result = current?.results[moduleId];
+  const rawNotes = result?.notes ?? [];
   const takeTempo = current?.take.tempo;
-  const tempo = useMemo<Tempo | null>(() => {
-    if (!notes.length) return null;
-    if (takeTempo?.fromMetronome) return refinePhase(notes, takeTempo);
-    return takeTempo ?? estimateTempo(notes);
-  }, [notes, takeTempo]);
-  const rhythmNotes = useMemo(
-    () => (recSet.grid !== 'off' && tempo ? quantize(notes, tempo, recSet.grid) : null),
-    [notes, tempo, recSet.grid],
-  );
-  const shown = rhythmNotes ?? notes;
+
+  // одинаковая обработка (гамма, упрощение, ритм) для всех модулей — честное сравнение
+  const processed = useMemo(() => {
+    const out: Partial<Record<ModuleId, Processed>> = {};
+    for (const id of ORDER) {
+      const r = current?.results[id];
+      if (r) out[id] = processNotes(r.notes, melody, recSet.grid, takeTempo);
+    }
+    return out;
+  }, [current?.results, melody, recSet.grid, takeTempo]);
+  const empty = useMemo(() => processNotes([], melody, recSet.grid), [melody, recSet.grid]);
+  const { clean, tempo, rhythmNotes, shown } = processed[moduleId] ?? empty;
+  const notes = clean.notes;
 
   async function changeBpm(bpm: number) {
     if (!current || !tempo) return;
@@ -138,11 +155,12 @@ export function App() {
   }
 
   /** Считаем звук гитары и сразу играем — без ожиданий, чтобы iPhone разрешил звук по нажатию. */
-  function playGuitar(mode: 'solo' | 'mix') {
+  function playGuitar(mode: string, p: Processed | undefined = processed[moduleId]) {
     const el = guitarEl.current;
-    if (!current?.result || !el) return;
-    const clicks = rhythmNotes && tempo ? { bpm: tempo.bpm, beat0: tempo.beat0, countIn: current.take.countIn ?? 0 } : undefined;
-    const rec = guitarTrack(shown, current.rec, mode === 'mix', clicks);
+    if (!current || !p || !el) return;
+    if (guitarMode === mode && !el.paused) { el.pause(); return; } // повторное нажатие — пауза
+    const clicks = p.rhythmNotes && p.tempo ? { bpm: p.tempo.bpm, beat0: p.tempo.beat0, countIn: current.take.countIn ?? 0 } : undefined;
+    const rec = guitarTrack(p.shown, current.rec, mode.endsWith('mix'), clicks);
     if (guitarUrl.current) URL.revokeObjectURL(guitarUrl.current);
     guitarUrl.current = URL.createObjectURL(encodeWav(rec));
     audioEl.current?.pause();
@@ -155,28 +173,32 @@ export function App() {
   useEffect(() => { refreshTakes(); requestPersistence(); }, []);
 
   // заранее подгружаем модель, пока человек готовится петь
-  useEffect(() => { swift.load().catch(() => {}); }, []);
+  useEffect(() => { MODULES.swiftf0.load().catch(() => {}); }, []);
 
+  /** Прогоняем запись через все три модуля по очереди. */
   async function analyze(c: Current) {
-    setStatus('Готовлю…');
-    try {
-      const result = await swift.transcribe(c.rec, setStatus);
-      const take = { ...c.take, results: { ...c.take.results, swiftf0: result.notes } };
-      await saveTake(take);
-      setCurrent((cur) => (cur && cur.take.id === c.take.id ? { ...cur, take, result } : cur));
-      refreshTakes();
-      setStatus('');
-    } catch (e: any) {
-      setStatus('');
-      setError({ text: 'Ошибка распознавания: ' + (e?.message ?? e) });
+    const id = c.take.id;
+    for (const mid of ORDER) {
+      setStatus('Готовлю…');
+      try {
+        const res = await MODULES[mid].transcribe(c.rec, setStatus);
+        setCurrent((cur) => (cur && cur.take.id === id ? { ...cur, results: { ...cur.results, [mid]: res } } : cur));
+        const latest = (await getTake(id).catch(() => undefined)) ?? c.take;
+        await saveTake({ ...latest, results: { ...latest.results, [mid]: res.notes } }).catch(() => {});
+      } catch (e: any) {
+        const msg = String(e?.message ?? e);
+        setCurrent((cur) => (cur && cur.take.id === id ? { ...cur, errors: { ...cur.errors, [mid]: msg } } : cur));
+      }
     }
+    setStatus('');
+    refreshTakes();
   }
 
   function open(take: SavedTake, rec: Recording) {
     if (current) URL.revokeObjectURL(current.url);
     resetGuitar();
     setMelodyState((m) => ({ ...m, key: 'auto' })); // у нового соло своя тональность
-    const c: Current = { take, rec, url: URL.createObjectURL(take.wav) };
+    const c: Current = { take, rec, url: URL.createObjectURL(take.wav), results: {}, errors: {} };
     setCurrent(c);
     setPlayhead(0);
     analyze(c);
@@ -299,7 +321,7 @@ export function App() {
     <div class="app">
       <header>
         <h1>ГолосТаб</h1>
-        <span class="ver">этап 1 · {__BUILD_TIME__.slice(0, 16).replace('T', ' ')}</span>
+        <span class="ver">этап 2 · {__BUILD_TIME__.slice(0, 16).replace('T', ' ')}</span>
       </header>
 
       <main>
@@ -364,18 +386,30 @@ export function App() {
               onTimeUpdate={(e) => setPlayhead((e.target as HTMLAudioElement).currentTime)}
             />
             {status && <div class="status"><span class="spinner" /> {status}</div>}
-            {current.result && (
+            <div class="seg modules" role="group" aria-label="Модуль">
+              {ORDER.map((id) => (
+                <button class={moduleId === id ? 'on' : ''} onClick={() => setModuleId(id)}>
+                  {MODULES[id].name}
+                  {!current.results[id] && !current.errors[id] && <span class="spinner tiny" />}
+                </button>
+              ))}
+            </div>
+            {current.errors[moduleId] && (
+              <p class="small err">{MODULES[moduleId].name} не сработал: {current.errors[moduleId]}</p>
+            )}
+            {result && (
               <>
                 <PitchChart
-                  track={current.result.track}
+                  track={result.track ?? current.results.swiftf0?.track}
                   notes={shown}
-                  tuningCents={current.result.tuningCents}
+                  tuningCents={result.tuningCents ?? current.results.swiftf0?.tuningCents}
                   playhead={playhead}
                   beats={rhythmNotes && tempo ? tempo : undefined}
                 />
                 <div class="meta">
-                  SwiftF0 · нот: {shown.length}{shown.length !== rawNotes.length ? ` (распознано ${rawNotes.length})` : ''} · {current.result.ms} мс
-                  {current.result.tuningCents ? ` · строй голоса ${current.result.tuningCents > 0 ? '+' : ''}${current.result.tuningCents} ц` : ''}
+                  {MODULES[moduleId].name} · нот: {shown.length}{shown.length !== rawNotes.length ? ` (распознано ${rawNotes.length})` : ''} · {result.ms} мс
+                  {result.backend ? ` · ${result.backend === 'webgl' ? 'видеокарта' : 'процессор'}` : ''}
+                  {result.tuningCents ? ` · строй голоса ${result.tuningCents > 0 ? '+' : ''}${result.tuningCents} ц` : ''}
                 </div>
                 {rawNotes.length > 0 && (
                   <div class="settings">
@@ -484,6 +518,49 @@ export function App() {
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {current && !recording && (
+          <div class="card">
+            <div class="section-title">Сравнение модулей</div>
+            <p class="small">
+              Одна запись — три распознавателя, обработка одинаковая (гамма, упрощение, ритм).
+              Нажмите на название, чтобы сделать модуль основным.
+            </p>
+            {ORDER.map((id) => {
+              const r = current.results[id];
+              const p = processed[id];
+              const err = current.errors[id];
+              return (
+                <div class={'cmp' + (id === moduleId ? ' sel' : '')}>
+                  <div class="cmp-head">
+                    <button class="cmp-name" onClick={() => setModuleId(id)}>
+                      <b>{MODULES[id].name}</b>
+                      <span class="small">
+                        {r && p ? ` · нот: ${p.shown.length} · ${(r.ms / 1000).toFixed(1)} с` : err ? ' · ошибка' : ' · распознаю…'}
+                      </span>
+                    </button>
+                    {p && p.shown.length > 0 && (
+                      <button class="btn small-btn" onClick={() => playGuitar('cmp-' + id, p)}>
+                        {guitarMode === 'cmp-' + id ? '⏯' : '🎸'}
+                      </button>
+                    )}
+                  </div>
+                  {p && (
+                    <PitchChart
+                      notes={p.shown}
+                      small
+                      duration={current.take.durationSec}
+                      beats={p.rhythmNotes && p.tempo ? p.tempo : undefined}
+                      playhead={playhead}
+                    />
+                  )}
+                  {p && <div class="cmp-notes">{p.shown.map((n) => <span>{noteName(n.midi)}</span>)}</div>}
+                  {err && <p class="small err">{err}</p>}
+                </div>
+              );
+            })}
           </div>
         )}
 

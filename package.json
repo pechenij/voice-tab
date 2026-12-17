@@ -4,13 +4,16 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev": "npm run copy-models && vite",
+    "build": "npm run copy-models && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "tsx tests/run-tests.ts"
+    "test": "npm run copy-models && tsx tests/run-tests.ts",
+    "copy-models": "node scripts/copy-models.mjs"
   },
   "dependencies": {
+    "@spotify/basic-pitch": "^1.0.1",
     "onnxruntime-web": "1.31.1",
+    "pitchy": "^4.1.0",
     "preact": "11.3.0"
   },
   "devDependencies": {

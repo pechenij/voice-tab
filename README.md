@@ -7,7 +7,7 @@
 
 ## Этапы
 1. ✅ Запись, прослушивание, список нот от SwiftF0, проигрывание нот звуком гитары.
-2. Модули basic-pitch и pitchy, экран сравнения.
+2. ✅ Модули basic-pitch и pitchy, экран сравнения. Сверх плана: метроном, ритм, тональность.
 3. Табулатура с выбором удобной позиции, «октава выше/ниже».
 4. Правка нот и точность каждого модуля.
 5. Проигрывание по кругу, сохранение соло с названием.
@@ -23,4 +23,8 @@
 - SwiftF0 — модель и код, MIT, © Lars Nieradzik, https://github.com/lars76/swift-f0
   (модель: `public/models/swift-f0.onnx`, лицензия рядом).
 - onnxruntime-web — MIT, © Microsoft.
+- pitchy — MIT, © Ian Johnson, https://github.com/ianprime0509/pitchy
+- basic-pitch — Apache-2.0, © Spotify AB, https://github.com/spotify/basic-pitch-ts
+  (модель копируется из пакета в `public/models/basic-pitch/` при сборке, лицензия рядом).
+- TensorFlow.js 3.21 (зависимость basic-pitch) — Apache-2.0, © Google.
 - Preact — MIT.

@@ -126,3 +126,16 @@ footer {
 .beat .dot.on { background: var(--accent); }
 .beat .dot.first.on { background: #f97316; }
 .beat .bar { font-size: 15px; color: var(--muted); margin-left: 6px; }
+
+/* модули и сравнение */
+.seg.modules { margin: 10px 0 2px; }
+.seg.modules button { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.spinner.tiny { width: 10px; height: 10px; border-width: 2px; }
+.err { color: #fca5a5; }
+.chart.small { height: 96px; margin-top: 6px; }
+.cmp { border-top: 1px solid var(--line); padding: 10px 0; }
+.cmp.sel .cmp-name b { color: var(--accent); }
+.cmp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cmp-name { background: none; border: 0; padding: 6px 0; text-align: left; font-size: 17px; flex: 1; min-height: 44px; }
+.cmp-notes { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.cmp-notes span { background: #12151b; border-radius: 6px; padding: 3px 6px; font-size: 14px; font-variant-numeric: tabular-nums; }

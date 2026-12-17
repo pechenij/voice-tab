@@ -33,6 +33,7 @@ export interface TranscribeResult {
   track?: PitchTrack;
   tuningCents?: number;  // общий сдвиг строя голоса, центы
   ms: number;            // сколько заняло распознавание
+  backend?: string;      // на чём считалось (для basic-pitch: webgl или cpu)
 }
 
 export type ModuleId = 'swiftf0' | 'basicpitch' | 'pitchy';
