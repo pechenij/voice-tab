@@ -1,9 +1,16 @@
 // Сохраняет приложение на телефоне, чтобы оно открывалось и без интернета.
 // Страница — сначала из сети (чтобы приходили обновления), остальное — из кэша.
-const CACHE = 'voice-tab-v1';
+// Меняйте номер, когда меняются файлы без хэша в имени (capture-worklet.js, иконки).
+const CACHE = 'voice-tab-v2';
 
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', (e) =>
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  ),
+);
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
