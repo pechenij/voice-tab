@@ -84,3 +84,18 @@ footer {
 .btn.big:first-child { flex: 1.6; }
 .btn.big:active { transform: scale(0.98); }
 .btn.sel { background: #3a3220; box-shadow: inset 0 0 0 1px var(--accent); }
+
+.take-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.take-head .take-title { margin: 0; }
+.small-btn { padding: 8px 12px; font-size: 15px; min-height: 40px; }
+.settings { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 10px; }
+.seg { display: flex; background: #12151b; border-radius: 12px; padding: 3px; margin-bottom: 4px; }
+.seg button { flex: 1; border: 0; background: transparent; padding: 11px 4px; border-radius: 9px; font-size: 16px; color: var(--muted); }
+.seg button.on { background: #2b3140; color: var(--text); font-weight: 600; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; font-size: 17px; border-top: 1px solid var(--line); }
+.row select { font: inherit; font-size: 16px; color: var(--text); background: #12151b; border: 1px solid var(--line); border-radius: 10px; padding: 8px; max-width: 62%; }
+.switch { appearance: none; -webkit-appearance: none; width: 52px; height: 32px; border-radius: 16px; background: #3a3f4b; position: relative; transition: background 0.2s; flex-shrink: 0; margin: 0; }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; transition: transform 0.2s; }
+.switch:checked { background: #22c55e; }
+.switch:checked::after { transform: translateX(20px); }
+.notes .fixed { color: var(--accent); font-size: 13px; white-space: nowrap; }

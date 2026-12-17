@@ -88,3 +88,42 @@ console.log(`\nСредняя F1: ${(sumF1 / cases.length).toFixed(3)}`);
   const s = scoreNotes(notes, r.notes);
   console.log(`${s.f1 === 1 ? 'OK ' : '!! '} гитарная фраза распознаётся обратно: F1=${s.f1.toFixed(2)} (${r.notes.map((n) => noteName(n.midi)).join(' ')})`);
 }
+
+// Тональность, притяжка к гамме, упрощение
+{
+  const { cleanMelody, detectKey, keyName, scalePcs } = await import('../src/pitch/melody');
+  const mk = (ms: number[], d = 0.3, legato = false) => ms.map((m, i) => ({ start: i * d, end: i * d + d * 0.9, midi: m, cents: 0, legato: legato && i > 0 }));
+  const check = (ok: boolean, text: string) => console.log(`${ok ? 'OK ' : '!! '} ${text}`);
+
+  const am = mk([57, 60, 62, 64, 65, 64, 62, 60, 57]);
+  const k1 = detectKey(am);
+  check([...scalePcs(k1)].sort().join() === [...scalePcs({ tonic: 9, mode: 'minor' })].sort().join() && k1.tonic === 9, `тональность ля-минорной фразы: ${keyName(k1)}`);
+  const g = mk([67, 71, 74, 72, 71, 69, 67]);
+  check(detectKey(g).tonic === 7 && detectKey(g).mode === 'major', `тональность соль-мажорной фразы: ${keyName(detectKey(g))}`);
+
+  const wrong = mk([57, 60, 62, 64, 66, 64, 62, 60, 57]);
+  wrong[4].cents = -30; // спел F# заниженно — имел в виду F
+  const c1 = cleanMelody(wrong, { detail: 'medium', snapToScale: true, key: { tonic: 9, mode: 'minor' } });
+  check(c1.notes[4].midi === 65 && c1.notes[4].sungMidi === 66, `F# (−30 ц) в ля миноре притянута к ${noteName(c1.notes[4].midi)}`);
+  const c2 = cleanMelody(wrong, { detail: 'medium', snapToScale: false, key: 'auto' });
+  check(c2.notes[4].midi === 66, 'без притяжки нота остаётся как спета');
+
+  // связная проходная нота 80 мс между E4 и G4
+  const orn = [
+    { start: 0, end: 0.4, midi: 64, legato: false },
+    { start: 0.4, end: 0.48, midi: 65, legato: true },
+    { start: 0.48, end: 0.9, midi: 67, legato: true },
+    { start: 1.0, end: 1.08, midi: 69, legato: false }, // короткий, но отдельный слог — остаётся
+    { start: 1.1, end: 1.5, midi: 67, legato: false },
+  ];
+  const s1 = cleanMelody(orn, { detail: 'medium', snapToScale: false, key: 'auto' });
+  check(s1.notes.map((n) => noteName(n.midi)).join(' ') === 'E4 G4 A4 G4', `«Средне» убирает проходную ноту: ${s1.notes.map((n) => noteName(n.midi)).join(' ')}`);
+  const s0 = cleanMelody(orn, { detail: 'detailed', snapToScale: false, key: 'auto' });
+  check(s0.notes.length === 5, '«Подробно» оставляет все ноты');
+
+  // на синтетическом пении: голос задерживается на промежуточной ноте 90 мс
+  const { x, ref } = synth([{ midi: 64, dur: 0.4 }, { midi: 65, dur: 0.09, legato: true }, { midi: 67, dur: 0.5, legato: true, gap: 0.1 }, { midi: 64, dur: 0.4 }]);
+  const r = await t.transcribe({ samples: x, sampleRate: SR });
+  const c = cleanMelody(r.notes, { detail: 'medium', snapToScale: true, key: 'auto' });
+  check(c.notes.map((n) => noteName(n.midi)).join(' ') === 'E4 G4 E4', `пение с «проездом» через F4: сырые ${r.notes.map((n) => noteName(n.midi)).join(' ')} → чистые ${c.notes.map((n) => noteName(n.midi)).join(' ')} (эталон без проходной: E4 G4 E4; всего спето ${ref.length})`);
+}

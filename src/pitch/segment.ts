@@ -268,6 +268,7 @@ export function segmentNotes(track: PitchTrack, params: Partial<SegmentParams> =
         midi: r,
         cents: Math.round((m - r) * 100),
         conf: c / L,
+        legato: prev !== null, // продолжение без паузы и без нового слога
       };
       if (prev && prev.midi === note.midi && Math.abs(prev.end - note.start) < 1e-6) {
         prev.end = note.end; // после округления высоты оказались одной нотой

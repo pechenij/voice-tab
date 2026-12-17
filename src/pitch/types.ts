@@ -22,6 +22,10 @@ export interface Note {
   midi: number;    // целый номер ноты
   cents?: number;  // насколько спето выше/ниже, центы
   conf?: number;   // средняя уверенность
+  /** Нота началась без паузы и без нового слога — голос «перетёк» из предыдущей. */
+  legato?: boolean;
+  /** Номер ноты до притяжки к гамме (если её поправили). */
+  sungMidi?: number;
 }
 
 export interface TranscribeResult {

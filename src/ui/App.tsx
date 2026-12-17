@@ -7,6 +7,17 @@ import { deleteTake, listTakes, requestPersistence, saveTake, type SavedTake } f
 import { noteName, noteNameRu } from '../music';
 import { PitchChart } from './PitchChart';
 import { GUITAR_HIGH, GUITAR_LOW, guitarTrack } from '../audio/guitar';
+import { ALL_KEYS, cleanMelody, DEFAULT_MELODY, keyId, keyName, type Detail, type MelodySettings } from '../pitch/melody';
+
+const SETTINGS_KEY = 'voice-tab-melody';
+function loadMelody(): MelodySettings {
+  try {
+    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
+    return { ...DEFAULT_MELODY, ...s, key: 'auto' };
+  } catch {
+    return { ...DEFAULT_MELODY };
+  }
+}
 
 const MAX_SEC = 60;
 const swift = createSwiftF0();
@@ -43,6 +54,20 @@ export function App() {
   const guitarEl = useRef<HTMLAudioElement>(null);
   const guitarUrl = useRef('');
   const [guitarMode, setGuitarMode] = useState<'solo' | 'mix' | null>(null);
+  const [melody, setMelodyState] = useState<MelodySettings>(loadMelody);
+
+  function setMelody(patch: Partial<MelodySettings>) {
+    resetGuitar();
+    setMelodyState((old) => {
+      const m = { ...old, ...patch };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ detail: m.detail, snapToScale: m.snapToScale }));
+      return m;
+    });
+  }
+
+  const rawNotes = current?.result?.notes ?? [];
+  const clean = useMemo(() => cleanMelody(rawNotes, melody), [rawNotes, melody]);
+  const notes = clean.notes;
 
   function resetGuitar() {
     const el = guitarEl.current;
@@ -56,7 +81,7 @@ export function App() {
   function playGuitar(mode: 'solo' | 'mix') {
     const el = guitarEl.current;
     if (!current?.result || !el) return;
-    const rec = guitarTrack(current.result.notes, current.rec, mode === 'mix');
+    const rec = guitarTrack(notes, current.rec, mode === 'mix');
     if (guitarUrl.current) URL.revokeObjectURL(guitarUrl.current);
     guitarUrl.current = URL.createObjectURL(encodeWav(rec));
     audioEl.current?.pause();
@@ -89,6 +114,7 @@ export function App() {
   function open(take: SavedTake, rec: Recording) {
     if (current) URL.revokeObjectURL(current.url);
     resetGuitar();
+    setMelodyState((m) => ({ ...m, key: 'auto' })); // у нового соло своя тональность
     const c: Current = { take, rec, url: URL.createObjectURL(take.wav) };
     setCurrent(c);
     setPlayhead(0);
@@ -163,7 +189,20 @@ export function App() {
     refreshTakes();
   }
 
-  const notes = current?.result?.notes ?? [];
+
+  async function shareTake() {
+    if (!current) return;
+    const fileName = current.take.name.replace(/[^\p{L}\p{N}]+/gu, '_') + '.wav';
+    const file = new File([current.take.wav], fileName, { type: 'audio/wav' });
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: current.take.name }).catch(() => {});
+    } else {
+      const a = document.createElement('a');
+      a.href = current.url;
+      a.download = fileName;
+      a.click();
+    }
+  }
   const recording = phase === 'recording';
   const busy = phase === 'starting' || phase === 'stopping';
   const levelPct = useMemo(() => Math.min(100, Math.round(Math.sqrt(level) * 220)), [level]);
@@ -211,7 +250,10 @@ export function App() {
 
         {current && !recording && (
           <div class="card">
-            <div class="take-title">{current.take.name}</div>
+            <div class="take-head">
+              <div class="take-title">{current.take.name}</div>
+              <button class="btn small-btn" onClick={shareTake}>Поделиться</button>
+            </div>
             <audio
               ref={audioEl}
               src={current.url}
@@ -230,9 +272,40 @@ export function App() {
                   playhead={playhead}
                 />
                 <div class="meta">
-                  SwiftF0 · нот: {notes.length} · {current.result.ms} мс
+                  SwiftF0 · нот: {notes.length}{notes.length !== rawNotes.length ? ` (распознано ${rawNotes.length})` : ''} · {current.result.ms} мс
                   {current.result.tuningCents ? ` · строй голоса ${current.result.tuningCents > 0 ? '+' : ''}${current.result.tuningCents} ц` : ''}
                 </div>
+                {rawNotes.length > 0 && (
+                  <div class="settings">
+                    <div class="seg" role="group" aria-label="Подробность">
+                      {([['detailed', 'Подробно'], ['medium', 'Средне'], ['simple', 'Просто']] as [Detail, string][]).map(([v, label]) => (
+                        <button class={melody.detail === v ? 'on' : ''} onClick={() => setMelody({ detail: v })}>{label}</button>
+                      ))}
+                    </div>
+                    <label class="row">
+                      <span>Тональность</span>
+                      <select
+                        value={melody.key === 'auto' ? 'auto' : keyId(melody.key)}
+                        onChange={(e) => {
+                          const v = (e.target as HTMLSelectElement).value;
+                          setMelody({ key: v === 'auto' ? 'auto' : ALL_KEYS.find((k) => keyId(k) === v)! });
+                        }}
+                      >
+                        <option value="auto">Авто: {keyName(clean.autoKey)}</option>
+                        {ALL_KEYS.map((k) => <option value={keyId(k)}>{keyName(k)}</option>)}
+                      </select>
+                    </label>
+                    <label class="row">
+                      <span>Только ноты гаммы</span>
+                      <input
+                        type="checkbox"
+                        class="switch"
+                        checked={melody.snapToScale}
+                        onChange={(e) => setMelody({ snapToScale: (e.target as HTMLInputElement).checked })}
+                      />
+                    </label>
+                  </div>
+                )}
                 {notes.length > 0 && (
                   <div class="guitar">
                     <div class="guitar-btns">
@@ -264,7 +337,10 @@ export function App() {
                       {notes.map((n, i) => (
                         <tr key={i} class={playhead >= n.start && playhead < n.end ? 'now' : ''}>
                           <td>{i + 1}</td>
-                          <td><b>{noteName(n.midi)}</b> <span class="ru">{noteNameRu(n.midi)}</span></td>
+                          <td>
+                            <b>{noteName(n.midi)}</b> <span class="ru">{noteNameRu(n.midi)}</span>
+                            {n.sungMidi !== undefined && <span class="fixed"> пел {noteName(n.sungMidi)}</span>}
+                          </td>
                           <td>{n.start.toFixed(2)} с</td>
                           <td>{Math.round((n.end - n.start) * 1000)} мс</td>
                           <td>{n.cents !== undefined ? `${n.cents > 0 ? '+' : ''}${n.cents} ц` : ''}</td>
