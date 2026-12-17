@@ -28,3 +28,4 @@
   (модель копируется из пакета в `public/models/basic-pitch/` при сборке, лицензия рядом).
 - TensorFlow.js 3.21 (зависимость basic-pitch) — Apache-2.0, © Google.
 - Preact — MIT.
+- HTDemucs 6s (разделение песни на дорожки) — MIT, © Meta Platforms (Alexandre Défossez, Simon Rouard), https://github.com/facebookresearch/demucs. ONNX-версия с окном 3.9 с — https://huggingface.co/Andremi/audioweb-models (MIT). Модель (57 МБ) не хранится в репозитории: её скачивает сборка (scripts/fetch-demucs.mjs) и проверяет контрольную сумму.

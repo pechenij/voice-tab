@@ -9,6 +9,7 @@ import type { ModuleId, Recording, Transcriber, TranscribeResult } from '../pitc
 import { deleteTake, getTake, listTakes, requestPersistence, saveTake, type SavedTake } from '../storage';
 import { noteName, noteNameRu } from '../music';
 import { PitchChart } from './PitchChart';
+import { SongView } from './SongView';
 import { GUITAR_HIGH, GUITAR_LOW, guitarTrack } from '../audio/guitar';
 import { Metronome } from '../audio/metronome';
 import { positionLabel, tempoForBpm, valueLabel, type Grid, type Tempo } from '../pitch/rhythm';
@@ -314,6 +315,8 @@ export function App() {
     }
   }
   const recording = phase === 'recording';
+  const [mode, setMode] = useState<'voice' | 'song'>(() => (localStorage.getItem('voice-tab-mode') === 'song' ? 'song' : 'voice'));
+  const setModeSaved = (m: 'voice' | 'song') => { audioEl.current?.pause(); guitarEl.current?.pause(); setMode(m); localStorage.setItem('voice-tab-mode', m); };
   const busy = phase === 'starting' || phase === 'stopping';
   const levelPct = useMemo(() => Math.min(100, Math.round(Math.sqrt(level) * 220)), [level]);
 
@@ -321,9 +324,14 @@ export function App() {
     <div class="app">
       <header>
         <h1>ГолосТаб</h1>
-        <span class="ver">этап 2 · {__BUILD_TIME__.slice(0, 16).replace('T', ' ')}</span>
+        <span class="ver">{__BUILD_TIME__.slice(0, 16).replace('T', ' ')}</span>
       </header>
+      <div class="seg mode-tabs" role="tablist">
+        <button class={mode === 'voice' ? 'on' : ''} disabled={recording || busy} onClick={() => setModeSaved('voice')}>🎤 Напеть соло</button>
+        <button class={mode === 'song' ? 'on' : ''} disabled={recording || busy} onClick={() => setModeSaved('song')}>🎵 Разбор песни</button>
+      </div>
 
+      {mode === 'song' ? <main><SongView /></main> : <>
       <main>
         {error && (
           <div class="card error">
@@ -626,6 +634,7 @@ export function App() {
         </div>
         <div class="rec-label">{busy ? '…' : recording ? 'Стоп' : 'Запись'}</div>
       </footer>
+      </>}
     </div>
   );
 }

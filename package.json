@@ -8,7 +8,8 @@
     "build": "npm run copy-models && tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "npm run copy-models && tsx tests/run-tests.ts",
-    "copy-models": "node scripts/copy-models.mjs"
+    "copy-models": "node scripts/copy-models.mjs && node scripts/fetch-demucs.mjs",
+    "test:separation": "npx tsx tests/separation-test.ts public/models/demucs/htdemucs_6s_s39.onnx"
   },
   "dependencies": {
     "@spotify/basic-pitch": "^1.0.1",

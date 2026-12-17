@@ -1,0 +1,3 @@
+HTDemucs 6s (htdemucs_6s), Meta AI — Alexandre Défossez, Simon Rouard and contributors.
+MIT License, https://github.com/facebookresearch/demucs
+ONNX export (fp16 weights, chunked attention, 3.9 s window): https://huggingface.co/Andremi/audioweb-models (MIT).

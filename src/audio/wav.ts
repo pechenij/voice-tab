@@ -38,3 +38,22 @@ export async function decodeWav(blob: Blob): Promise<Recording> {
   }
   throw new Error('Не удалось прочитать WAV');
 }
+
+/** Стерео WAV 16 бит. */
+export function encodeWavStereo(left: Float32Array, right: Float32Array, sampleRate: number): Blob {
+  const n = left.length;
+  const buf = new ArrayBuffer(44 + n * 4);
+  const v = new DataView(buf);
+  const str = (o: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, n * 4, true);
+  for (let i = 0; i < n; i++) {
+    for (const [c, ch] of [[0, left], [1, right]] as const) {
+      const s = Math.max(-1, Math.min(1, ch[i]));
+      v.setInt16(44 + i * 4 + c * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
